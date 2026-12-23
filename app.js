@@ -77,11 +77,20 @@ const chatDown = () => { box2.scrollTop = box2.scrollHeight; };
 function setMode(m) {
   mode = m; const s = m === 'screen';
   document.body.classList.toggle('scr', s); $('screen').hidden = !s; box2.hidden = s; if (s) $('down').hidden = true;
+  document.body.classList.toggle('pickOne', menuNow && s);
   $('mode').setAttribute('aria-label', s ? 'Показать переписку' : 'Показать экран терминала');
 }
 function note(t) { box2.replaceChildren(); $('screen').textContent = t; if (t) { const p = document.createElement('p'); p.className = 'sep'; p.textContent = t; box2.append(p); } chat = { sid: null, first: 0, next: 0, loading: false }; $('busy').hidden = $('choice').hidden = $('down').hidden = true; }
 // again — та же переписка после обрыва связи: место, где читал, не теряем
 function look(again, fresh) { if (!again) { note(''); atEnd = chatEnd = true; setMode('chat'); } send({ t: 'watch', term, mode, fresh: !!fresh }); }
+// Claude показал выбор: сами открываем экран со стрелками, потом возвращаемся в чат
+let menuNow = false, auto = false;
+function followMenu(on) {
+  menuNow = on;
+  if (on && mode === 'chat' && chatEnd && !auto) { auto = true; $('mode').onclick(); }
+  else if (!on) { if (auto && mode === 'screen') $('mode').onclick(); auto = false; }
+  document.body.classList.toggle('pickOne', on && mode === 'screen');
+}
 $('mode').onclick = () => { if (!term) return; setMode(mode === 'chat' ? 'screen' : 'chat'); note(''); atEnd = chatEnd = true; send({ t: 'watch', term, mode }); };
 $('choice').onclick = () => $('mode').onclick();
 $('down').onclick = () => { chatEnd = true; chatDown(); };
@@ -102,7 +111,7 @@ function nodes(items) {
 }
 function addAct(g, text) { const d = document.createElement('div'); d.textContent = text; g.append(d); g.firstChild.textContent = `Действия: ${g.children.length - 1} · ${text}`; }
 function onChat(m) {
-  if (m.none) { if (mode === 'chat') { setMode('screen'); send({ t: 'watch', term, mode }); } return; }
+  if (m.none) { if (mode === 'chat') { if (menuNow) auto = true; setMode('screen'); send({ t: 'watch', term, mode }); } return; }
   if (m.older) {
     chat.loading = false; if (m.sid !== chat.sid || m.from + m.items.length !== chat.first) return;
     const h = box2.scrollHeight, top = box2.scrollTop; box2.prepend(nodes(m.items)); chat.first = m.from; box2.scrollTop = top + box2.scrollHeight - h; return;
@@ -136,16 +145,19 @@ function done(id) {
   if (pending === id) pending = null;
   sent.delete(id); say('');
 }
+// Касание, которым открыли вопрос, не должно на него же и ответить
+let askAt = 0;
+const early = (e) => e?.isTrusted && performance.now() - askAt < 450;
 function ask(what, title, text, yes, alt = '') {
   $('askAlt').textContent = alt; $('askAlt').hidden = !alt;
   setFull(false); asking = what; $('askTitle').textContent = title; $('askText').textContent = text; $('askText').hidden = !text;
-  $('askYes').textContent = yes; $('ask').hidden = false; $('askYes').focus();
+  $('askYes').textContent = yes; askAt = performance.now(); if (!$('ask').open) $('ask').showModal(); $('askYes').focus();
 }
 // У каждого терминала свой черновик: набранное не уйдёт в чужой проект
 const drafts = {};
 function pick(id, fresh) {
   if (id !== term) { if (term) drafts[term] = $('text').value; $('text').value = drafts[id] || ''; if (asking) $('askNo').onclick(); }
-  term = id; head(); look(false, fresh);
+  menuNow = auto = false; term = id; head(); look(false, fresh);
 }
 let opening = null;
 function askOpen(t, items) {
@@ -161,7 +173,7 @@ function drawTerms(items) {
   if (term && !items.some((t) => t.id === term)) term = null; // проект убрали из списка на маке
   titles = Object.fromEntries(items.map((t) => [t.id, t.title])); head();
   const cur = items.find((t) => t.id === term);
-  $('busy').hidden = !cur?.work || mode === 'screen'; $('choice').hidden = !cur?.menu || mode === 'screen';
+  $('busy').hidden = !cur?.work || mode === 'screen'; followMenu(!!cur?.menu); $('choice').hidden = !menuNow || mode === 'screen';
   $('mark').hidden = !items.some((t) => t.wait && t.id !== term);
   const now = items.find((t) => t.id === term && t.alive);
   $('closeTerm').hidden = !now; $('closeTerm').textContent = now ? `Закрыть «${now.title}»` : '';
@@ -211,9 +223,10 @@ $('quick').onclick = (e) => {
   if (!macOn || !term) return say('Мак не на связи или терминал не выбран');
   send({ t: 'key', term, id: randomId(), key: b.dataset.key });
 };
-$('askAlt').onclick = () => { const id = asking.open; asking = null; $('ask').hidden = true; openTerm(id, 'new'); };
-$('askYes').onclick = () => { if (asking.open) openTerm(asking.open, 'continue'); else if (asking.close) send({ t: 'close', term: asking.close, id: randomId() }); else send({ t: 'confirm', id: asking.id }); asking = null; $('ask').hidden = true; };
-$('askNo').onclick = () => { if (asking.id) { sent.delete(asking.id); if (pending === asking.id) pending = null; } asking = null; $('ask').hidden = true; };
+$('ask').oncancel = (e) => { e.preventDefault(); $('askNo').onclick(); };
+$('askAlt').onclick = (e) => { if (early(e) || !asking) return; const id = asking.open; asking = null; $('ask').close(); openTerm(id, 'new'); };
+$('askYes').onclick = (e) => { if (early(e) || !asking) return; if (asking.open) openTerm(asking.open, 'continue'); else if (asking.close) send({ t: 'close', term: asking.close, id: randomId() }); else send({ t: 'confirm', id: asking.id }); asking = null; $('ask').close(); };
+$('askNo').onclick = (e) => { if (early(e) || !asking) return; if (asking.id) { sent.delete(asking.id); if (pending === asking.id) pending = null; } asking = null; $('ask').close(); };
 async function pairWith(text) {
   const c = readCode(text);
   if (!c) { $('pairMsg').textContent = 'Это не похоже на код пульта'; return; }

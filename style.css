@@ -5,9 +5,9 @@ body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--
 main{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}h1{font-size:22px;margin:8px 0 0}p{margin:0}
 pre{font:14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 #screen{flex:1;min-height:80px;overflow:auto;background:var(--card);border-radius:8px;padding:10px}
-#screen{font-size:var(--size,16px)}body.full #quick{display:none}
+#screen{font-size:var(--size,16px)}body.full:not(.pickOne) #quick{display:none}
 #askTitle{font-size:17px;font-weight:600}#ask .row{justify-content:flex-end}#ask button:not(.main){background:var(--bg)}
-#ask{background:var(--card);border-radius:8px;padding:12px;display:grid;gap:10px}#askText{max-height:30vh;overflow:auto;font-size:14px}
+#ask{border:0;border-radius:8px;width:min(420px,92vw);background:var(--card);color:inherit;padding:16px}#ask[open]{display:grid;gap:12px}#ask::backdrop{background:#0009}#askText{max-height:30vh;overflow:auto;font-size:14px}
 textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;resize:none}
 button{min-height:44px;min-width:44px;border:0;border-radius:8px;padding:0 14px;font:inherit;background:var(--card);color:inherit;touch-action:manipulation}
 button.main,button[aria-pressed=true]{background:var(--acc);color:#fff}button.off{background:none;color:var(--mut);border:0}
@@ -37,3 +37,4 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .table{overflow-x:auto}table{border-collapse:collapse;font-size:.9em}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;min-width:6em;vertical-align:top}
 .act{color:var(--mut);font-size:14px}.act summary{min-height:32px;display:flex;align-items:center}.act div{padding:2px 0 2px 12px}.sep{color:var(--mut);font-size:14px;text-align:center}.out{font-size:.8em;background:var(--card);border-radius:8px;padding:8px}
 #down{align-self:center}#busy{color:var(--mut);font-size:14px}
+body.pickOne [data-say]{display:none}body.pickOne #quick button{flex:1;font-size:20px;min-height:52px}body.pickOne #quick [data-key=enter]{background:var(--acc);color:#fff;font-size:17px}
