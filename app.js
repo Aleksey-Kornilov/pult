@@ -22,7 +22,10 @@ const countersFor = (l) => ({ load: async () => (await get(`counters:${l.macPub}
 const boxFor = (l) => openBox({ role: 'phone', priv: l.priv, peerPub: l.macPub, channel: l.channel, counters: countersFor(l) });
 const send = (body) => (outQ = outQ.then(async () => { if (ws?.readyState === 1) ws.send(await box.seal(body)); }).catch((e) => say(e.message)));
 
-function show() { $('pair').hidden = !!link; $('work').hidden = !link; $('again').hidden = !link; if (!link) state('Не связан'); }
+// «Связать заново» прячем, пока мак отвечает: место нужнее переписке
+let answered = false;
+const needAgain = () => { $('again').hidden = !link || (macOn && answered && $('pair').hidden); };
+function show() { $('pair').hidden = !!link; $('work').hidden = !link; needAgain(); if (!link) state('Не связан'); }
 
 function connect(target = link) {
   if (!target) return;
@@ -32,27 +35,28 @@ function connect(target = link) {
   me.onmessage = (e) => { inQ = inQ.then(() => onFrame(e.data)).catch(() => {}); };
   me.onclose = () => {
     if (ws !== me) return;
-    macOn = false; state('Нет связи');
+    macOn = answered = false; needAgain(); state('Нет связи');
     if (link) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
   };
 }
 async function onFrame(raw) {
   const f = JSON.parse(raw);
   if (f.relay) {
-    macOn = f.relay === 'mac-on'; state(macOn ? 'Мак на связи' : 'Мак не на связи');
+    macOn = f.relay === 'mac-on'; if (!macOn) answered = false; needAgain(); state(macOn ? 'Мак на связи' : 'Мак не на связи');
     if (macOn && pairing) return ws.send(JSON.stringify({ pair: pairing.hello }));
     if (macOn && link) { send({ t: 'list' }); if (term) send({ t: 'watch', term }); }
     return;
   }
   let m; try { m = await box.open(f); } catch { return; }
   if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('again').textContent = 'Связать заново'; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
-  if (m.t === 'list') drawTerms(m.items);
+  if (m.t === 'list') { answered = true; needAgain(); drawTerms(m.items); }
   if (m.t === 'screen' && m.term === term) {
     // Терминал высокий и часто полупустой: длинные пустоты на телефоне сжимаем
-    $('screen').textContent = m.text.replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'); toEnd();
+    $('screen').textContent = m.text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n')
+      .replace(/([─━═╌])\1{11,}/g, (s) => s.slice(0, 12)); toEnd();
   }
-  if (m.t === 'closed' && m.term === term) say('Терминал закрыт');
-  if (m.t === 'need_confirm' && sent.has(m.id)) { asking = m.id; $('askText').textContent = m.text; $('ask').hidden = false; $('askYes').focus(); }
+  if (m.t === 'closed' && m.term === term) { term = null; $('screen').textContent = 'Терминал закрыт на маке.'; }
+  if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, 'Запустить на маке эту команду?', m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
   if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; }
 }
@@ -67,15 +71,20 @@ function done(id) {
   if (pending === id) pending = null;
   sent.delete(id); say('');
 }
+function ask(what, title, text, yes) {
+  setFull(false); asking = what; $('askTitle').textContent = title; $('askText').textContent = text; $('askText').hidden = !text;
+  $('askYes').textContent = yes; $('ask').hidden = false; $('askYes').focus();
+}
+function pick(id) { term = id; atEnd = true; $('screen').textContent = ''; send({ t: 'watch', term }); }
 function drawTerms(items) {
   $('terms').replaceChildren(...items.map((t) => {
     const b = document.createElement('button');
-    b.textContent = t.alive ? t.title : `${t.title} (закрыт)`; b.disabled = !t.alive;
+    b.textContent = t.title; b.disabled = !t.alive; b.className = t.alive ? '' : 'off'; if (!t.alive) b.setAttribute('aria-label', `${t.title}, закрыт на маке`);
     b.setAttribute('aria-pressed', String(t.id === term));
-    b.onclick = () => { term = t.id; $('screen').textContent = ''; say(''); send({ t: 'watch', term }); drawTerms(items); };
+    b.onclick = () => { say(''); pick(t.id); drawTerms(items); };
     return b;
   }));
-  if (!term) { const first = items.find((t) => t.alive); if (first) { term = first.id; send({ t: 'watch', term }); drawTerms(items); } else say('Нет открытых терминалов. На маке: pult open <имя>'); }
+  if (!term) { const first = items.find((t) => t.alive); if (first) { say(''); pick(first.id); drawTerms(items); } else $('screen').textContent = 'На маке нет открытых терминалов.'; }
 }
 function post(text, fromField) {
   if (!macOn) return say('Мак не на связи, не отправлено');
@@ -83,8 +92,22 @@ function post(text, fromField) {
   if (!text.trim() || (fromField && pending)) return;
   const id = randomId(); sent.set(id, text); if (fromField) pending = id;
   send({ t: 'send', term, id, text });
-  setTimeout(() => { if (sent.has(id) && asking !== id) { say('Мак не ответил. Проверь экран, прежде чем повторять'); sent.delete(id); if (pending === id) pending = null; } }, 10000);
+  setTimeout(() => { if (sent.has(id) && asking?.id !== id) { say('Мак не ответил. Проверь экран, прежде чем повторять'); sent.delete(id); if (pending === id) pending = null; } }, 10000);
 }
+const SIZES = [12, 14, 16, 18, 20, 23, 26, 30];
+let size = SIZES.includes(+localStorage.size) ? +localStorage.size : 18;
+function setSize(step) {
+  const i = Math.min(SIZES.length - 1, Math.max(0, SIZES.indexOf(size) + step));
+  size = localStorage.size = SIZES[i]; size = +size;
+  document.documentElement.style.setProperty('--size', `${size}px`);
+  $('smaller').disabled = i === 0; $('bigger').disabled = i === SIZES.length - 1; toEnd();
+}
+$('smaller').onclick = () => setSize(-1); $('bigger').onclick = () => setSize(1); setSize(0);
+function setFull(on) {
+  document.body.classList.toggle('full', on); $('full').textContent = on ? 'Свернуть' : 'Во весь экран';
+  $('full').setAttribute('aria-pressed', String(on)); toEnd();
+}
+$('full').onclick = () => setFull(!document.body.classList.contains('full'));
 $('form').onsubmit = (e) => { e.preventDefault(); post($('text').value, true); };
 $('quick').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -92,8 +115,8 @@ $('quick').onclick = (e) => {
   if (!macOn || !term) return say('Мак не на связи или терминал не выбран');
   send({ t: 'key', term, id: randomId(), key: b.dataset.key });
 };
-$('askYes').onclick = () => { send({ t: 'confirm', id: asking }); asking = null; $('ask').hidden = true; };
-$('askNo').onclick = () => { sent.delete(asking); if (pending === asking) pending = null; asking = null; $('ask').hidden = true; };
+$('askYes').onclick = () => { send({ t: 'confirm', id: asking.id }); asking = null; $('ask').hidden = true; };
+$('askNo').onclick = () => { if (asking.id) { sent.delete(asking.id); if (pending === asking.id) pending = null; } asking = null; $('ask').hidden = true; };
 async function pairWith(text) {
   const c = readCode(text);
   if (!c) { $('pairMsg').textContent = 'Это не похоже на код пульта'; return; }
@@ -122,13 +145,15 @@ $('scan').onclick = async () => {
   $('pairMsg').textContent = '';
   try {
     await loadQr();
-    const mine = stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+    const mine = stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     const v = $('cam'); v.srcObject = mine; v.hidden = false; $('scan').textContent = 'Закрыть камеру'; await v.play();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-    while (stream === mine) {
+    for (let turn = 0; stream === mine; turn++) {
       if (v.videoWidth) {
-        const k = Math.min(1, 900 / Math.max(v.videoWidth, v.videoHeight));
-        cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; cx.drawImage(v, 0, 0, cv.width, cv.height);
+        // По очереди: середина кадра без потери чёткости и кадр целиком
+        const W = v.videoWidth, H = v.videoHeight, mid = turn % 2 === 0, side = Math.min(W, H);
+        const w = mid ? side : W, h = mid ? side : H, k = Math.min(1, 1100 / Math.max(w, h));
+        cv.width = w * k; cv.height = h * k; cx.drawImage(v, (W - w) / 2, (H - h) / 2, w, h, 0, 0, cv.width, cv.height);
         const hit = globalThis.jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
         if (hit && readCode(hit.data)) { camOff(); return pairWith(hit.data); }
       }
