@@ -6,6 +6,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}h1{font-size
 pre{font:14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 #screen{flex:1;min-height:80px;overflow:auto;background:var(--card);border-radius:8px;padding:10px}
 #screen{font-size:var(--size,16px)}body.full #quick{display:none}
+#askTitle{font-size:17px;font-weight:600}#ask .row{justify-content:flex-end}#ask button:not(.main){background:var(--bg)}
 #ask{background:var(--card);border-radius:8px;padding:12px;display:grid;gap:10px}#askText{max-height:30vh;overflow:auto;font-size:14px}
 textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;resize:none}
 button{min-height:44px;min-width:44px;border:0;border-radius:8px;padding:0 14px;font:inherit;background:var(--card);color:inherit;touch-action:manipulation}

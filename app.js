@@ -1,7 +1,7 @@
 import { markdown, copyBtn } from './md.js';
 import { newKeys, pubOut, pairMac, openBox, randomId, readCode } from './protocol.js';
 const $ = (id) => document.getElementById(id);
-const WHY = { unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
+const WHY = { busy: 'Эта переписка открыта на маке в другом окне', open_failed: 'Мак не смог открыть терминал', bad_open: 'Мак не умеет открывать терминалы: обнови программу', unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
 
 const db = await new Promise((ok, fail) => {
   const r = indexedDB.open('pult', 1);
@@ -67,7 +67,7 @@ async function onFrame(raw) {
   if (m.t === 'closed' && m.term === term) { drafts[term] = $('text').value; term = null; $('text').value = ''; head(); note('Терминал закрыт на маке. Другой можно выбрать в меню.'); }
   if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, `Запустить в «${titles[m.term] || m.term}» эту команду?`, m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
-  if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; }
+  if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; if (opening && ['busy', 'open_failed', 'bad_open'].includes(m.why)) opening = null; }
 }
 // Чат: переписка из файла, листается без мака
 let mode = 'chat', chat = { sid: null, first: 0, next: 0, loading: false };
@@ -81,7 +81,7 @@ function setMode(m) {
 }
 function note(t) { box2.replaceChildren(); $('screen').textContent = t; if (t) { const p = document.createElement('p'); p.className = 'sep'; p.textContent = t; box2.append(p); } chat = { sid: null, first: 0, next: 0, loading: false }; $('busy').hidden = $('choice').hidden = $('down').hidden = true; }
 // again — та же переписка после обрыва связи: место, где читал, не теряем
-function look(again) { if (!again) { note(''); atEnd = chatEnd = true; setMode('chat'); } send({ t: 'watch', term, mode }); }
+function look(again, fresh) { if (!again) { note(''); atEnd = chatEnd = true; setMode('chat'); } send({ t: 'watch', term, mode, fresh: !!fresh }); }
 $('mode').onclick = () => { if (!term) return; setMode(mode === 'chat' ? 'screen' : 'chat'); note(''); atEnd = chatEnd = true; send({ t: 'watch', term, mode }); };
 $('choice').onclick = () => $('mode').onclick();
 $('down').onclick = () => { chatEnd = true; chatDown(); };
@@ -136,15 +136,26 @@ function done(id) {
   if (pending === id) pending = null;
   sent.delete(id); say('');
 }
-function ask(what, title, text, yes) {
+function ask(what, title, text, yes, alt = '') {
+  $('askAlt').textContent = alt; $('askAlt').hidden = !alt;
   setFull(false); asking = what; $('askTitle').textContent = title; $('askText').textContent = text; $('askText').hidden = !text;
   $('askYes').textContent = yes; $('ask').hidden = false; $('askYes').focus();
 }
 // У каждого терминала свой черновик: набранное не уйдёт в чужой проект
 const drafts = {};
-function pick(id) {
+function pick(id, fresh) {
   if (id !== term) { if (term) drafts[term] = $('text').value; $('text').value = drafts[id] || ''; if (asking) $('askNo').onclick(); }
-  term = id; head(); look();
+  term = id; head(); look(false, fresh);
+}
+let opening = null;
+function askOpen(t, items) {
+  $('menu').close(); const n = items.filter((x) => x.alive).length;
+  ask({ open: t.id }, `Открыть «${t.title}» на маке?`, n >= 4 ? `Уже открыто: ${n}. У мака мало памяти, лучше сначала закрыть лишние.` : '', 'Продолжить разговор', 'Начать новый');
+}
+function openTerm(id, how) {
+  if (!macOn) return say('Мак не на связи');
+  opening = id; say('Открываю на маке…'); send({ t: 'open', term: id, id: randomId(), how });
+  setTimeout(() => { if (opening === id) { opening = null; say('Терминал не открылся. Возможно, мак ждёт входа в систему'); } }, 25000);
 }
 function drawTerms(items) {
   if (term && !items.some((t) => t.id === term)) term = null; // проект убрали из списка на маке
@@ -152,14 +163,18 @@ function drawTerms(items) {
   const cur = items.find((t) => t.id === term);
   $('busy').hidden = !cur?.work || mode === 'screen'; $('choice').hidden = !cur?.menu || mode === 'screen';
   $('mark').hidden = !items.some((t) => t.wait && t.id !== term);
+  const now = items.find((t) => t.id === term && t.alive);
+  $('closeTerm').hidden = !now; $('closeTerm').textContent = now ? `Закрыть «${now.title}»` : '';
+  $('closeTerm').onclick = () => { $('menu').close(); ask({ close: now.id }, `Закрыть «${now.title}» на маке?`, cur?.work ? 'Claude сейчас работает, его работа прервётся.' : 'Переписка сохранится, её можно будет продолжить.', 'Закрыть'); };
+  if (opening && items.some((t) => t.id === opening && t.alive)) { const id = opening; opening = null; say(''); pick(id, true); }
   if (wanted) { const w = items.find((t) => t.id === wanted && t.alive); wanted = null; if (w) { $('menu').close(); pick(w.id); } }
   $('terms').replaceChildren(...items.map((t) => {
     const b = document.createElement('button');
     const dot = document.createElement('span'); dot.className = t.wait ? 'dot wait' : 'dot';
-    b.append(dot, t.title); b.disabled = !t.alive; b.className = t.alive ? '' : 'off';
-    b.setAttribute('aria-label', `${t.title}, ${!t.alive ? 'закрыт на маке' : t.wait ? 'ждёт тебя' : t.work ? 'работает' : 'открыт'}`);
+    b.append(dot, t.title); b.className = t.alive ? '' : 'off';
+    b.setAttribute('aria-label', `${t.title}, ${!t.alive ? 'закрыт, нажми, чтобы открыть' : t.wait ? 'ждёт тебя' : t.work ? 'работает' : 'открыт'}`);
     b.setAttribute('aria-pressed', String(t.id === term));
-    b.onclick = () => { say(''); pick(t.id); drawTerms(items); $('menu').close(); };
+    b.onclick = () => { if (!t.alive) return askOpen(t, items); say(''); pick(t.id); drawTerms(items); $('menu').close(); };
     return b;
   }));
   if (!term) { const first = items.find((t) => t.alive); if (first) { say(''); pick(first.id); drawTerms(items); } else note('На маке нет открытых терминалов.'); }
@@ -196,7 +211,8 @@ $('quick').onclick = (e) => {
   if (!macOn || !term) return say('Мак не на связи или терминал не выбран');
   send({ t: 'key', term, id: randomId(), key: b.dataset.key });
 };
-$('askYes').onclick = () => { send({ t: 'confirm', id: asking.id }); asking = null; $('ask').hidden = true; };
+$('askAlt').onclick = () => { const id = asking.open; asking = null; $('ask').hidden = true; openTerm(id, 'new'); };
+$('askYes').onclick = () => { if (asking.open) openTerm(asking.open, 'continue'); else if (asking.close) send({ t: 'close', term: asking.close, id: randomId() }); else send({ t: 'confirm', id: asking.id }); asking = null; $('ask').hidden = true; };
 $('askNo').onclick = () => { if (asking.id) { sent.delete(asking.id); if (pending === asking.id) pending = null; } asking = null; $('ask').hidden = true; };
 async function pairWith(text) {
   const c = readCode(text);
