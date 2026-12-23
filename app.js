@@ -1,0 +1,151 @@
+import { newKeys, pubOut, pairMac, openBox, randomId, readCode } from './protocol.js';
+const $ = (id) => document.getElementById(id);
+const WHY = { unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
+
+const db = await new Promise((ok, fail) => {
+  const r = indexedDB.open('pult', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
+});
+const kv = (mode, f) => new Promise((ok, fail) => {
+  const tx = db.transaction('kv', mode), q = f(tx.objectStore('kv'));
+  tx.oncomplete = () => ok(q.result); tx.onerror = () => fail(tx.error);
+});
+const get = (k) => kv('readonly', (s) => s.get(k)), put = (k, v) => kv('readwrite', (s) => s.put(v, k));
+
+let link = await get('link'), box, ws, retry = 1000, macOn = false, term = null, asking = null, pending = null, pairing = null;
+const sent = new Map();
+let inQ = Promise.resolve(), outQ = Promise.resolve();
+const say = (t) => { $('msg').textContent = t; };
+const state = (t) => { $('state').textContent = t; };
+const countersFor = (l) => ({ load: async () => (await get(`counters:${l.macPub}`)) || {}, save: (c) => put(`counters:${l.macPub}`, c) });
+const boxFor = (l) => openBox({ role: 'phone', priv: l.priv, peerPub: l.macPub, channel: l.channel, counters: countersFor(l) });
+const send = (body) => (outQ = outQ.then(async () => { if (ws?.readyState === 1) ws.send(await box.seal(body)); }).catch((e) => say(e.message)));
+
+function show() { $('pair').hidden = !!link; $('work').hidden = !link; $('again').hidden = !link; if (!link) state('Не связан'); }
+
+function connect(target = link) {
+  if (!target) return;
+  const old = ws; ws = null; old?.close();
+  const me = ws = new WebSocket(`${target.relay}/ws?role=phone&ch=${target.channel}`);
+  me.onopen = () => { retry = 1000; };
+  me.onmessage = (e) => { inQ = inQ.then(() => onFrame(e.data)).catch(() => {}); };
+  me.onclose = () => {
+    if (ws !== me) return;
+    macOn = false; state('Нет связи');
+    if (link) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
+  };
+}
+async function onFrame(raw) {
+  const f = JSON.parse(raw);
+  if (f.relay) {
+    macOn = f.relay === 'mac-on'; state(macOn ? 'Мак на связи' : 'Мак не на связи');
+    if (macOn && pairing) return ws.send(JSON.stringify({ pair: pairing.hello }));
+    if (macOn && link) { send({ t: 'list' }); if (term) send({ t: 'watch', term }); }
+    return;
+  }
+  let m; try { m = await box.open(f); } catch { return; }
+  if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('again').textContent = 'Связать заново'; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
+  if (m.t === 'list') drawTerms(m.items);
+  if (m.t === 'screen' && m.term === term) {
+    // Терминал высокий и часто полупустой: длинные пустоты на телефоне сжимаем
+    $('screen').textContent = m.text.replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'); toEnd();
+  }
+  if (m.t === 'closed' && m.term === term) say('Терминал закрыт');
+  if (m.t === 'need_confirm' && sent.has(m.id)) { asking = m.id; $('askText').textContent = m.text; $('ask').hidden = false; $('askYes').focus(); }
+  if (m.t === 'ok') done(m.id);
+  if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; }
+}
+// Держим конец на виду, пока человек сам не отлистал вверх
+let atEnd = true;
+const toEnd = () => { if (atEnd) $('screen').scrollTop = $('screen').scrollHeight; };
+$('screen').onscroll = () => { const el = $('screen'); atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
+new ResizeObserver(toEnd).observe($('screen'));
+function done(id) {
+  // Поле чистим только когда мак подтвердил — иначе текст потеряется
+  if (pending === id && $('text').value === sent.get(id)) $('text').value = '';
+  if (pending === id) pending = null;
+  sent.delete(id); say('');
+}
+function drawTerms(items) {
+  $('terms').replaceChildren(...items.map((t) => {
+    const b = document.createElement('button');
+    b.textContent = t.alive ? t.title : `${t.title} (закрыт)`; b.disabled = !t.alive;
+    b.setAttribute('aria-pressed', String(t.id === term));
+    b.onclick = () => { term = t.id; $('screen').textContent = ''; say(''); send({ t: 'watch', term }); drawTerms(items); };
+    return b;
+  }));
+  if (!term) { const first = items.find((t) => t.alive); if (first) { term = first.id; send({ t: 'watch', term }); drawTerms(items); } else say('Нет открытых терминалов. На маке: pult open <имя>'); }
+}
+function post(text, fromField) {
+  if (!macOn) return say('Мак не на связи, не отправлено');
+  if (!term) return say('Сначала выбери терминал');
+  if (!text.trim() || (fromField && pending)) return;
+  const id = randomId(); sent.set(id, text); if (fromField) pending = id;
+  send({ t: 'send', term, id, text });
+  setTimeout(() => { if (sent.has(id) && asking !== id) { say('Мак не ответил. Проверь экран, прежде чем повторять'); sent.delete(id); if (pending === id) pending = null; } }, 10000);
+}
+$('form').onsubmit = (e) => { e.preventDefault(); post($('text').value, true); };
+$('quick').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.say) return post(b.dataset.say, false);
+  if (!macOn || !term) return say('Мак не на связи или терминал не выбран');
+  send({ t: 'key', term, id: randomId(), key: b.dataset.key });
+};
+$('askYes').onclick = () => { send({ t: 'confirm', id: asking }); asking = null; $('ask').hidden = true; };
+$('askNo').onclick = () => { sent.delete(asking); if (pending === asking) pending = null; asking = null; $('ask').hidden = true; };
+async function pairWith(text) {
+  const c = readCode(text);
+  if (!c) { $('pairMsg').textContent = 'Это не похоже на код пульта'; return; }
+  $('pairMsg').textContent = 'Связываю…';
+  const k = await newKeys(false), pub = await pubOut(k.publicKey);
+  const l = { relay: c.relay, channel: c.channel, macPub: c.macPub, priv: k.privateKey };
+  box = await boxFor(l);
+  const mine = pairing = { link: l, hello: { pub, mac: await pairMac(c.secret, c.channel, pub, c.macPub) } };
+  connect(l);
+  setTimeout(async () => {
+    if (pairing !== mine) return;
+    pairing = null; if (link) { box = await boxFor(link); connect(); }
+    $('pairMsg').textContent = 'Мак не принял код. Проверь, что агент запущен, и возьми новый код';
+  }, 8000);
+}
+$('doPair').onclick = () => pairWith($('code').value);
+
+let stream = null;
+function camOff() { stream?.getTracks().forEach((t) => t.stop()); stream = null; $('cam').srcObject = null; $('cam').hidden = true; $('scan').textContent = 'Сканировать QR'; }
+// Чтение QR загружаем только сейчас: в обычной работе чужого кода на странице нет
+const loadQr = () => globalThis.jsQR || new Promise((ok, fail) => {
+  const s = document.createElement('script'); s.src = 'jsqr.js'; s.onload = ok; s.onerror = () => fail(new Error('load')); document.head.append(s);
+});
+$('scan').onclick = async () => {
+  if (stream) return camOff();
+  $('pairMsg').textContent = '';
+  try {
+    await loadQr();
+    const mine = stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+    const v = $('cam'); v.srcObject = mine; v.hidden = false; $('scan').textContent = 'Закрыть камеру'; await v.play();
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    while (stream === mine) {
+      if (v.videoWidth) {
+        const k = Math.min(1, 900 / Math.max(v.videoWidth, v.videoHeight));
+        cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; cx.drawImage(v, 0, 0, cv.width, cv.height);
+        const hit = globalThis.jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+        if (hit && readCode(hit.data)) { camOff(); return pairWith(hit.data); }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  } catch (e) {
+    camOff();
+    $('pairMsg').textContent = e.name === 'NotAllowedError' ? 'Нет доступа к камере. Разреши его или вставь код текстом' : 'Камера не открылась. Вставь код текстом';
+  }
+};
+// Старую связку не стираем, пока новая не удалась
+$('again').onclick = () => {
+  const back = $('pair').hidden;
+  camOff(); $('pairMsg').textContent = '';
+  $('pair').hidden = !back; $('work').hidden = back; $('again').textContent = back ? 'Назад' : 'Связать заново';
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) camOff(); else if (link && !pairing && ws?.readyState !== 1) connect(); });
+$('install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
+show();
+if (link) { box = await boxFor(link); connect(); }
