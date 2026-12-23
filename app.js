@@ -13,6 +13,8 @@ const kv = (mode, f) => new Promise((ok, fail) => {
 });
 const get = (k) => kv('readonly', (s) => s.get(k)), put = (k, v) => kv('readwrite', (s) => s.put(v, k));
 
+// Терминал, на который нажали в уведомлении
+let wanted = new URLSearchParams(location.search).get('t');
 let link = await get('link'), box, ws, retry = 1000, macOn = false, term = null, asking = null, pending = null, pairing = null;
 const sent = new Map();
 let inQ = Promise.resolve(), outQ = Promise.resolve();
@@ -39,7 +41,7 @@ function connect(target = link) {
   me.onclose = () => {
     if (ws !== me) return;
     macOn = answered = false; needAgain(); state('Нет связи');
-    if (link) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
+    if (link && !document.hidden) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
   };
 }
 async function onFrame(raw) {
@@ -52,7 +54,9 @@ async function onFrame(raw) {
   }
   let m; try { m = await box.open(f); } catch { return; }
   if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('back').hidden = true; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
-  if (m.t === 'list') { answered = true; needAgain(); drawTerms(m.items); }
+  if (m.t === 'push_key') subscribe(m.key);
+  if (m.t === 'push_ok') { $('pushMsg').textContent = ''; $('pushOn').hidden = true; }
+  if (m.t === 'list') { if (!answered) pushState(); answered = true; needAgain(); drawTerms(m.items); }
   if (m.t === 'screen' && m.term === term) {
     // Терминал высокий и часто полупустой: длинные пустоты на телефоне сжимаем
     $('screen').textContent = m.text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n')
@@ -87,11 +91,13 @@ function pick(id) {
 }
 function drawTerms(items) {
   titles = Object.fromEntries(items.map((t) => [t.id, t.title])); head();
+  $('mark').hidden = !items.some((t) => t.wait && t.id !== term);
+  if (wanted) { const w = items.find((t) => t.id === wanted && t.alive); wanted = null; if (w) { $('menu').close(); pick(w.id); } }
   $('terms').replaceChildren(...items.map((t) => {
     const b = document.createElement('button');
-    const dot = document.createElement('span'); dot.className = 'dot';
+    const dot = document.createElement('span'); dot.className = t.wait ? 'dot wait' : 'dot';
     b.append(dot, t.title); b.disabled = !t.alive; b.className = t.alive ? '' : 'off';
-    b.setAttribute('aria-label', `${t.title}, ${t.alive ? 'открыт' : 'закрыт на маке'}`);
+    b.setAttribute('aria-label', `${t.title}, ${!t.alive ? 'закрыт на маке' : t.wait ? 'ждёт тебя' : t.work ? 'работает' : 'открыт'}`);
     b.setAttribute('aria-pressed', String(t.id === term));
     b.onclick = () => { say(''); pick(t.id); drawTerms(items); $('menu').close(); };
     return b;
@@ -182,7 +188,49 @@ $('scan').onclick = async () => {
 // Старую связку не стираем, пока новая не удалась
 $('again').onclick = () => { $('menu').close(); $('pairMsg').textContent = ''; $('pair').hidden = false; $('work').hidden = true; $('back').hidden = false; };
 $('back').onclick = () => { camOff(); $('pairMsg').textContent = ''; $('pair').hidden = true; $('work').hidden = false; };
-document.addEventListener('visibilitychange', () => { if (document.hidden) camOff(); else if (link && !pairing && ws?.readyState !== 1) connect(); });
+// Уведомления. Подписку подтверждаем при каждом входе: айфон иногда молча меняет её адрес
+const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+if (canPush) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.onmessage = (e) => { wanted = e.data?.term || null; if (macOn) send({ t: 'list' }); };
+}
+function pushState() {
+  if (!canPush) return;
+  if (Notification.permission === 'granted') send({ t: 'push_key' }); else $('pushOn').hidden = false;
+}
+$('pushOn').onclick = async () => {
+  if (await Notification.requestPermission() !== 'granted') { $('pushMsg').textContent = 'Уведомления запрещены. Разреши их в Настройках айфона → Уведомления → Пульт'; return; }
+  $('pushMsg').textContent = 'Включаю…'; send({ t: 'push_key' });
+};
+async function subscribe(key) {
+  if (!key) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (await get('pushKey') !== key) await (await reg.pushManager.getSubscription())?.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await put('pushKey', key); send({ t: 'push_sub', sub: sub.toJSON() });
+  } catch (e) { $('pushOn').hidden = false; $('pushMsg').textContent = `Не получилось включить уведомления: ${e.message}`; }
+}
+
+// Новая версия: сравниваем номер, сохранённая айфоном копия не мешает
+const verOf = (s) => /app\.js\?v=(\d+)/.exec(s)?.[1];
+async function checkUpdate() {
+  try {
+    const html = await (await fetch('./', { cache: 'reload' })).text(), v = verOf(html);
+    if (v && v !== verOf(import.meta.url)) $('update').hidden = false;
+  } catch { /* нет сети — проверим в следующий раз */ }
+}
+$('update').onclick = async () => {
+  await Promise.allSettled(['./', 'protocol.js'].map((u) => fetch(u, { cache: 'reload' })));
+  location.replace(location.pathname);
+};
+checkUpdate();
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { camOff(); if (!pairing) ws?.close(); return; } // свёрнут — мак должен знать, что его не видят
+  checkUpdate();
+  if (link && !pairing && ws?.readyState !== 1) connect();
+});
 $('install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
 show();
 if (link) { box = await boxFor(link); connect(); }

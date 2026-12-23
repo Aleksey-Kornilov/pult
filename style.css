@@ -5,7 +5,7 @@ body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--
 main{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}h1{font-size:22px;margin:8px 0 0}p{margin:0}
 pre{font:14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 #screen{flex:1;min-height:80px;overflow:auto;background:var(--card);border-radius:8px;padding:10px}
-#screen{font-size:var(--size,16px)}body.full #quick,body.full #form{display:none}
+#screen{font-size:var(--size,16px)}body.full #quick{display:none}
 #ask{background:var(--card);border-radius:8px;padding:12px;display:grid;gap:10px}#askText{max-height:30vh;overflow:auto;font-size:14px}
 textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;resize:none}
 button{min-height:44px;min-width:44px;border:0;border-radius:8px;padding:0 14px;font:inherit;background:var(--card);color:inherit;touch-action:manipulation}
@@ -24,3 +24,4 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #terms{display:grid;gap:8px;overflow:auto;margin-bottom:auto}
 #terms button{display:flex;align-items:center;gap:12px;min-height:52px;font-size:18px;text-align:left}#terms button:disabled{opacity:1;color:var(--mut)}
 .dot{width:14px;height:14px;border-radius:50%;background:#2fb457;flex:none}.off .dot{background:none;border:3px solid #e5484d}
+.dot.wait{background:#f5b301}#menuBtn{position:relative}#mark{position:absolute;top:4px;right:4px;width:12px;height:12px}#pushMsg{font-size:14px;color:var(--mut)}#pushMsg:empty{display:none}
