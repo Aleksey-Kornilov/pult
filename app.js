@@ -17,14 +17,17 @@ let link = await get('link'), box, ws, retry = 1000, macOn = false, term = null,
 const sent = new Map();
 let inQ = Promise.resolve(), outQ = Promise.resolve();
 const say = (t) => { $('msg').textContent = t; };
-const state = (t) => { $('state').textContent = t; };
+let titles = {};
+// Наверху — открытый проект, а если связи нет, то об этом
+const head = () => { $('now').textContent = macOn ? (titles[term] || 'Выбери терминал') : $('state').textContent; };
+const state = (t) => { $('state').textContent = t; head(); };
 const countersFor = (l) => ({ load: async () => (await get(`counters:${l.macPub}`)) || {}, save: (c) => put(`counters:${l.macPub}`, c) });
 const boxFor = (l) => openBox({ role: 'phone', priv: l.priv, peerPub: l.macPub, channel: l.channel, counters: countersFor(l) });
 const send = (body) => (outQ = outQ.then(async () => { if (ws?.readyState === 1) ws.send(await box.seal(body)); }).catch((e) => say(e.message)));
 
 // «Связать заново» прячем, пока мак отвечает: место нужнее переписке
 let answered = false;
-const needAgain = () => { $('again').hidden = !link || (macOn && answered && $('pair').hidden); };
+const needAgain = () => { $('again').hidden = macOn && answered; };
 function show() { $('pair').hidden = !!link; $('work').hidden = !link; needAgain(); if (!link) state('Не связан'); }
 
 function connect(target = link) {
@@ -48,15 +51,15 @@ async function onFrame(raw) {
     return;
   }
   let m; try { m = await box.open(f); } catch { return; }
-  if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('again').textContent = 'Связать заново'; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
+  if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('back').hidden = true; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
   if (m.t === 'list') { answered = true; needAgain(); drawTerms(m.items); }
   if (m.t === 'screen' && m.term === term) {
     // Терминал высокий и часто полупустой: длинные пустоты на телефоне сжимаем
     $('screen').textContent = m.text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n')
       .replace(/([─━═╌])\1{11,}/g, (s) => s.slice(0, 12)); toEnd();
   }
-  if (m.t === 'closed' && m.term === term) { term = null; $('screen').textContent = 'Терминал закрыт на маке.'; }
-  if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, 'Запустить на маке эту команду?', m.text, 'Запустить');
+  if (m.t === 'closed' && m.term === term) { drafts[term] = $('text').value; term = null; $('text').value = ''; head(); $('screen').textContent = 'Терминал закрыт на маке. Другой можно выбрать в меню.'; }
+  if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, `Запустить в «${titles[m.term] || m.term}» эту команду?`, m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
   if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; }
 }
@@ -68,6 +71,7 @@ new ResizeObserver(toEnd).observe($('screen'));
 function done(id) {
   // Поле чистим только когда мак подтвердил — иначе текст потеряется
   if (pending === id && $('text').value === sent.get(id)) $('text').value = '';
+  for (const k in drafts) if (drafts[k] === sent.get(id)) delete drafts[k];
   if (pending === id) pending = null;
   sent.delete(id); say('');
 }
@@ -75,13 +79,21 @@ function ask(what, title, text, yes) {
   setFull(false); asking = what; $('askTitle').textContent = title; $('askText').textContent = text; $('askText').hidden = !text;
   $('askYes').textContent = yes; $('ask').hidden = false; $('askYes').focus();
 }
-function pick(id) { term = id; atEnd = true; $('screen').textContent = ''; send({ t: 'watch', term }); }
+// У каждого терминала свой черновик: набранное не уйдёт в чужой проект
+const drafts = {};
+function pick(id) {
+  if (id !== term) { if (term) drafts[term] = $('text').value; $('text').value = drafts[id] || ''; if (asking) $('askNo').onclick(); }
+  term = id; head(); atEnd = true; $('screen').textContent = ''; send({ t: 'watch', term });
+}
 function drawTerms(items) {
+  titles = Object.fromEntries(items.map((t) => [t.id, t.title])); head();
   $('terms').replaceChildren(...items.map((t) => {
     const b = document.createElement('button');
-    b.textContent = t.title; b.disabled = !t.alive; b.className = t.alive ? '' : 'off'; if (!t.alive) b.setAttribute('aria-label', `${t.title}, закрыт на маке`);
+    const dot = document.createElement('span'); dot.className = 'dot';
+    b.append(dot, t.title); b.disabled = !t.alive; b.className = t.alive ? '' : 'off';
+    b.setAttribute('aria-label', `${t.title}, ${t.alive ? 'открыт' : 'закрыт на маке'}`);
     b.setAttribute('aria-pressed', String(t.id === term));
-    b.onclick = () => { say(''); pick(t.id); drawTerms(items); };
+    b.onclick = () => { say(''); pick(t.id); drawTerms(items); $('menu').close(); };
     return b;
   }));
   if (!term) { const first = items.find((t) => t.alive); if (first) { say(''); pick(first.id); drawTerms(items); } else $('screen').textContent = 'На маке нет открытых терминалов.'; }
@@ -104,10 +116,13 @@ function setSize(step) {
 }
 $('smaller').onclick = () => setSize(-1); $('bigger').onclick = () => setSize(1); setSize(0);
 function setFull(on) {
-  document.body.classList.toggle('full', on); $('full').textContent = on ? 'Свернуть' : 'Во весь экран';
+  document.body.classList.toggle('full', on); $('full').setAttribute('aria-label', on ? 'Свернуть' : 'Переписка во весь экран');
   $('full').setAttribute('aria-pressed', String(on)); toEnd();
 }
 $('full').onclick = () => setFull(!document.body.classList.contains('full'));
+$('menuBtn').onclick = () => $('menu').showModal();
+$('menuX').onclick = () => $('menu').close();
+$('menu').onclick = (e) => { if (e.target === $('menu') && e.clientX > $('menu').getBoundingClientRect().right) $('menu').close(); };
 $('form').onsubmit = (e) => { e.preventDefault(); post($('text').value, true); };
 $('quick').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -165,11 +180,8 @@ $('scan').onclick = async () => {
   }
 };
 // Старую связку не стираем, пока новая не удалась
-$('again').onclick = () => {
-  const back = $('pair').hidden;
-  camOff(); $('pairMsg').textContent = '';
-  $('pair').hidden = !back; $('work').hidden = back; $('again').textContent = back ? 'Назад' : 'Связать заново';
-};
+$('again').onclick = () => { $('menu').close(); $('pairMsg').textContent = ''; $('pair').hidden = false; $('work').hidden = true; $('back').hidden = false; };
+$('back').onclick = () => { camOff(); $('pairMsg').textContent = ''; $('pair').hidden = true; $('work').hidden = false; };
 document.addEventListener('visibilitychange', () => { if (document.hidden) camOff(); else if (link && !pairing && ws?.readyState !== 1) connect(); });
 $('install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
 show();

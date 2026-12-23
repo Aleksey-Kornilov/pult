@@ -4,10 +4,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://pult.kor-nil.ru; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><title>Пульт</title>
 <meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Пульт">
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=2"></head>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=3"></head>
 <body>
-<header><strong>Пульт</strong><span id="state" role="status">Подключаюсь…</span><button id="again" hidden>Связать заново</button></header>
 <main id="pair" hidden>
+  <button id="back" hidden>Назад</button>
   <h1>Связать с маком</h1>
   <p id="install" hidden>Сначала добавь пульт на экран «Домой»: «Поделиться» → «На экран „Домой“», и открой его с иконки. У Safari и у иконки разная память, связка из Safari туда не перейдёт.</p>
   <p>На маке открой Терминал и выполни <code>pult pair</code>.</p>
@@ -17,8 +17,7 @@
   <button id="doPair">Связать</button><p id="pairMsg" role="alert"></p>
 </main>
 <main id="work" hidden>
-  <nav id="terms" aria-label="Терминалы"></nav>
-  <div class="row" id="view"><button id="smaller" aria-label="Текст мельче">А−</button><button id="bigger" aria-label="Текст крупнее">А+</button><button id="full" aria-pressed="false">Во весь экран</button></div>
+  <div id="view"><button id="menuBtn" aria-label="Меню терминалов" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><strong id="now" role="status">Подключаюсь…</strong><button id="smaller" aria-label="Текст мельче">А−</button><button id="bigger" aria-label="Текст крупнее">А+</button><button id="full" aria-pressed="false" aria-label="Переписка во весь экран"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="in" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="out" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button></div>
   <pre id="screen" tabindex="0" aria-label="Экран терминала"></pre>
   <p id="msg" role="alert"></p>
   <section id="ask" hidden><p id="askTitle"></p><pre id="askText"></pre>
@@ -26,4 +25,9 @@
   <div class="row" id="quick"><button data-say="делай">Делай</button><button data-key="esc">Стоп</button><button data-key="enter">Enter</button><button data-key="up" aria-label="Вверх">↑</button><button data-key="down" aria-label="Вниз">↓</button></div>
   <form id="form"><textarea id="text" rows="2" aria-label="Сообщение" placeholder="Сообщение или !команда"></textarea><button class="main">Отправить</button></form>
 </main>
-<script type="module" src="app.js?v=2"></script></body></html>
+<dialog id="menu" aria-label="Терминалы">
+  <div class="menuHead"><strong>Терминалы</strong><button id="menuX" aria-label="Закрыть меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <nav id="terms"></nav>
+  <p id="state">Подключаюсь…</p><button id="again">Связать заново</button>
+</dialog>
+<script type="module" src="app.js?v=3"></script></body></html>
