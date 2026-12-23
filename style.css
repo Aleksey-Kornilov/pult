@@ -25,3 +25,14 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #terms button{display:flex;align-items:center;gap:12px;min-height:52px;font-size:18px;text-align:left}#terms button:disabled{opacity:1;color:var(--mut)}
 .dot{width:14px;height:14px;border-radius:50%;background:#2fb457;flex:none}.off .dot{background:none;border:3px solid #e5484d}
 .dot.wait{background:#f5b301}#menuBtn{position:relative}#mark{position:absolute;top:4px;right:4px;width:12px;height:12px}#pushMsg{font-size:14px;color:var(--mut)}#pushMsg:empty{display:none}
+#mode .toChat,body.scr #mode .toScreen{display:none}body.scr #mode .toChat{display:inline}body:not(.scr) .scr{display:none}
+#chat{flex:1;min-height:80px;overflow:auto;overflow-anchor:none;font-size:var(--size,16px);line-height:1.45;display:flex;flex-direction:column;gap:12px;padding:4px 0}
+#chat>*{flex:none;min-width:0}.me{align-self:flex-end;max-width:88%;background:var(--acc);color:#fff;border-radius:8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}.me.sent{opacity:.6}
+.claude{overflow-wrap:anywhere;background:var(--card);border-radius:8px;padding:10px 12px}.claude>*+*,.claude blockquote>*+*{margin-top:.6em}.claude p{white-space:pre-wrap}
+.claude h2{font-size:1.2em;margin:0}.claude h3{font-size:1.08em;margin:0}.claude>*+h2,.claude>*+h3{margin-top:.9em}.claude hr{border:0;border-top:1px solid var(--line);width:100%}
+.claude code{font:.9em ui-monospace,Menlo,monospace;background:var(--bg);border-radius:4px;padding:1px 4px}.claude a{color:inherit;text-decoration:underline}.claude blockquote{margin:0;padding-left:10px;border-left:3px solid var(--line)}
+.code{background:var(--bg);border-radius:8px;padding:8px}.code pre{font-size:.85em}.copy{min-height:44px;font-size:14px;background:var(--bg);color:var(--mut)}.code{overflow:hidden}.code .copy{float:right;margin:0 0 4px 8px;background:var(--card)}
+.li{display:flex;gap:.5em}.claude .li+.li{margin-top:.3em}.d1{padding-left:1em}.d2{padding-left:2em}.d3{padding-left:3em}.li>div{min-width:0}.mark{flex:none}
+.table{overflow-x:auto}table{border-collapse:collapse;font-size:.9em}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;min-width:6em;vertical-align:top}
+.act{color:var(--mut);font-size:14px}.act summary{min-height:32px;display:flex;align-items:center}.act div{padding:2px 0 2px 12px}.sep{color:var(--mut);font-size:14px;text-align:center}.out{font-size:.8em;background:var(--card);border-radius:8px;padding:8px}
+#down{align-self:center}#busy{color:var(--mut);font-size:14px}

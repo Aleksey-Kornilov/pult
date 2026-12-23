@@ -1,3 +1,4 @@
+import { markdown, copyBtn } from './md.js';
 import { newKeys, pubOut, pairMac, openBox, randomId, readCode } from './protocol.js';
 const $ = (id) => document.getElementById(id);
 const WHY = { unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
@@ -49,11 +50,11 @@ async function onFrame(raw) {
   if (f.relay) {
     macOn = f.relay === 'mac-on'; if (!macOn) answered = false; needAgain(); state(macOn ? 'Мак на связи' : 'Мак не на связи');
     if (macOn && pairing) return ws.send(JSON.stringify({ pair: pairing.hello }));
-    if (macOn && link) { send({ t: 'list' }); if (term) send({ t: 'watch', term }); }
+    if (macOn && link) { send({ t: 'list' }); if (term) look(true); }
     return;
   }
   let m; try { m = await box.open(f); } catch { return; }
-  if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('back').hidden = true; term = null; $('screen').textContent = ''; show(); state('Мак на связи'); send({ t: 'list' }); }
+  if (m.t === 'paired' && pairing) { link = pairing.link; pairing = null; await put('link', link); $('code').value = ''; $('pairMsg').textContent = ''; $('back').hidden = true; term = null; note(''); show(); state('Мак на связи'); send({ t: 'list' }); }
   if (m.t === 'push_key') subscribe(m.key);
   if (m.t === 'push_ok') { $('pushMsg').textContent = ''; $('pushOn').hidden = true; }
   if (m.t === 'list') { if (!answered) pushState(); answered = true; needAgain(); drawTerms(m.items); }
@@ -62,11 +63,66 @@ async function onFrame(raw) {
     $('screen').textContent = m.text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n')
       .replace(/([─━═╌])\1{11,}/g, (s) => s.slice(0, 12)); toEnd();
   }
-  if (m.t === 'closed' && m.term === term) { drafts[term] = $('text').value; term = null; $('text').value = ''; head(); $('screen').textContent = 'Терминал закрыт на маке. Другой можно выбрать в меню.'; }
+  if (m.t === 'chat' && m.term === term) onChat(m);
+  if (m.t === 'closed' && m.term === term) { drafts[term] = $('text').value; term = null; $('text').value = ''; head(); note('Терминал закрыт на маке. Другой можно выбрать в меню.'); }
   if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, `Запустить в «${titles[m.term] || m.term}» эту команду?`, m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
   if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; }
 }
+// Чат: переписка из файла, листается без мака
+let mode = 'chat', chat = { sid: null, first: 0, next: 0, loading: false };
+let chatEnd = true;
+const box2 = $('chat');
+const chatDown = () => { box2.scrollTop = box2.scrollHeight; };
+function setMode(m) {
+  mode = m; const s = m === 'screen';
+  document.body.classList.toggle('scr', s); $('screen').hidden = !s; box2.hidden = s; if (s) $('down').hidden = true;
+  $('mode').setAttribute('aria-label', s ? 'Показать переписку' : 'Показать экран терминала');
+}
+function note(t) { box2.replaceChildren(); $('screen').textContent = t; if (t) { const p = document.createElement('p'); p.className = 'sep'; p.textContent = t; box2.append(p); } chat = { sid: null, first: 0, next: 0, loading: false }; $('busy').hidden = $('choice').hidden = $('down').hidden = true; }
+// again — та же переписка после обрыва связи: место, где читал, не теряем
+function look(again) { if (!again) { note(''); atEnd = chatEnd = true; setMode('chat'); } send({ t: 'watch', term, mode }); }
+$('mode').onclick = () => { if (!term) return; setMode(mode === 'chat' ? 'screen' : 'chat'); note(''); atEnd = chatEnd = true; send({ t: 'watch', term, mode }); };
+$('choice').onclick = () => $('mode').onclick();
+$('down').onclick = () => { chatEnd = true; chatDown(); };
+function bubble(text) { const d = document.createElement('div'); d.className = 'me sent'; d.textContent = text; box2.append(d); chatEnd = true; chatDown(); setTimeout(() => d.remove(), 120000); }
+function nodes(items) {
+  const f = document.createDocumentFragment();
+  for (const x of items) {
+    if (x.r === 'act') {
+      let g = f.lastElementChild;
+      if (!g?.classList.contains('act')) { g = document.createElement('details'); g.className = 'act'; g.append(document.createElement('summary')); f.append(g); }
+      addAct(g, x.text); continue;
+    }
+    const d = document.createElement(x.r === 'out' ? 'pre' : 'div'); d.className = x.r;
+    if (x.r === 'claude') d.append(markdown(x.text), copyBtn(x.text, 'Копировать ответ')); else d.textContent = x.text;
+    f.append(d);
+  }
+  return f;
+}
+function addAct(g, text) { const d = document.createElement('div'); d.textContent = text; g.append(d); g.firstChild.textContent = `Действия: ${g.children.length - 1} · ${text}`; }
+function onChat(m) {
+  if (m.none) { if (mode === 'chat') { setMode('screen'); send({ t: 'watch', term, mode }); } return; }
+  if (m.older) {
+    chat.loading = false; if (m.sid !== chat.sid || m.from + m.items.length !== chat.first) return;
+    const h = box2.scrollHeight, top = box2.scrollTop; box2.prepend(nodes(m.items)); chat.first = m.from; box2.scrollTop = top + box2.scrollHeight - h; return;
+  }
+  let items = m.items;
+  if (m.reset && m.sid === chat.sid && m.from <= chat.next) { items = items.slice(chat.next - m.from); } // вернулись: дописываем только новое
+  else if (m.reset) { box2.replaceChildren(); chat = { sid: m.sid, first: m.from, next: m.from, loading: false }; }
+  else if (m.sid !== chat.sid || m.from !== chat.next) return look();
+  if (items.some((x) => x.r === 'me')) box2.querySelectorAll('.sent').forEach((d) => d.remove());
+  const last = box2.lastElementChild;
+  while (last?.classList.contains('act') && items[0]?.r === 'act') { addAct(last, items[0].text); items = items.slice(1); }
+  const wait = box2.querySelector('.sent'); if (wait) wait.before(nodes(items)); else box2.append(nodes(items));
+  chat.next = m.from + m.items.length;
+  if (chatEnd) chatDown(); else if (items.length) $('down').hidden = false;
+}
+box2.onscroll = () => {
+  chatEnd = box2.scrollHeight - box2.scrollTop - box2.clientHeight < 60; if (chatEnd) $('down').hidden = true; else $('down').hidden = false;
+  if (box2.scrollTop < 600 && chat.sid && chat.first > 0 && !chat.loading) { chat.loading = true; send({ t: 'older', term, sid: chat.sid, before: chat.first }); }
+};
+new ResizeObserver(() => { if (chatEnd) chatDown(); }).observe(box2);
 // Держим конец на виду, пока человек сам не отлистал вверх
 let atEnd = true;
 const toEnd = () => { if (atEnd) $('screen').scrollTop = $('screen').scrollHeight; };
@@ -75,6 +131,7 @@ new ResizeObserver(toEnd).observe($('screen'));
 function done(id) {
   // Поле чистим только когда мак подтвердил — иначе текст потеряется
   if (pending === id && $('text').value === sent.get(id)) $('text').value = '';
+  if (sent.has(id) && mode === 'chat') bubble(sent.get(id));
   for (const k in drafts) if (drafts[k] === sent.get(id)) delete drafts[k];
   if (pending === id) pending = null;
   sent.delete(id); say('');
@@ -87,10 +144,13 @@ function ask(what, title, text, yes) {
 const drafts = {};
 function pick(id) {
   if (id !== term) { if (term) drafts[term] = $('text').value; $('text').value = drafts[id] || ''; if (asking) $('askNo').onclick(); }
-  term = id; head(); atEnd = true; $('screen').textContent = ''; send({ t: 'watch', term });
+  term = id; head(); look();
 }
 function drawTerms(items) {
+  if (term && !items.some((t) => t.id === term)) term = null; // проект убрали из списка на маке
   titles = Object.fromEntries(items.map((t) => [t.id, t.title])); head();
+  const cur = items.find((t) => t.id === term);
+  $('busy').hidden = !cur?.work || mode === 'screen'; $('choice').hidden = !cur?.menu || mode === 'screen';
   $('mark').hidden = !items.some((t) => t.wait && t.id !== term);
   if (wanted) { const w = items.find((t) => t.id === wanted && t.alive); wanted = null; if (w) { $('menu').close(); pick(w.id); } }
   $('terms').replaceChildren(...items.map((t) => {
@@ -102,7 +162,7 @@ function drawTerms(items) {
     b.onclick = () => { say(''); pick(t.id); drawTerms(items); $('menu').close(); };
     return b;
   }));
-  if (!term) { const first = items.find((t) => t.alive); if (first) { say(''); pick(first.id); drawTerms(items); } else $('screen').textContent = 'На маке нет открытых терминалов.'; }
+  if (!term) { const first = items.find((t) => t.alive); if (first) { say(''); pick(first.id); drawTerms(items); } else note('На маке нет открытых терминалов.'); }
 }
 function post(text, fromField) {
   if (!macOn) return say('Мак не на связи, не отправлено');
@@ -118,7 +178,7 @@ function setSize(step) {
   const i = Math.min(SIZES.length - 1, Math.max(0, SIZES.indexOf(size) + step));
   size = localStorage.size = SIZES[i]; size = +size;
   document.documentElement.style.setProperty('--size', `${size}px`);
-  $('smaller').disabled = i === 0; $('bigger').disabled = i === SIZES.length - 1; toEnd();
+  $('smaller').disabled = i === 0; $('bigger').disabled = i === SIZES.length - 1; toEnd(); if (chatEnd) chatDown();
 }
 $('smaller').onclick = () => setSize(-1); $('bigger').onclick = () => setSize(1); setSize(0);
 function setFull(on) {
@@ -221,7 +281,7 @@ async function checkUpdate() {
   } catch { /* нет сети — проверим в следующий раз */ }
 }
 $('update').onclick = async () => {
-  await Promise.allSettled(['./', 'protocol.js'].map((u) => fetch(u, { cache: 'reload' })));
+  await Promise.allSettled(['./', 'protocol.js', 'md.js'].map((u) => fetch(u, { cache: 'reload' })));
   location.replace(location.pathname);
 };
 checkUpdate();
