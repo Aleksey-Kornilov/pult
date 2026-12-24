@@ -1,7 +1,8 @@
 import { markdown, copyBtn } from './md.js';
+import { makeSender } from './files.js';
 import { newKeys, pubOut, pairMac, openBox, randomId, readCode } from './protocol.js';
 const $ = (id) => document.getElementById(id);
-const WHY = { busy: 'Эта переписка открыта на маке в другом окне', open_failed: 'Мак не смог открыть терминал', bad_open: 'Мак не умеет открывать терминалы: обнови программу', unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
+const WHY = { no_space: 'На маке не хватает места', bad_file: 'Мак принимает только фото и видео', too_big: 'Файл больше 20 ГБ, такой не передать', disk: 'Мак не смог записать файл', unknown_command: 'Мак ещё не умеет принимать файлы: обнови программу на маке', busy: 'Эта переписка открыта на маке в другом окне', open_failed: 'Мак не смог открыть терминал', bad_open: 'Мак не умеет открывать терминалы: обнови программу', unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
 
 const db = await new Promise((ok, fail) => {
   const r = indexedDB.open('pult', 1);
@@ -26,7 +27,7 @@ const head = () => { $('now').textContent = macOn ? (titles[term] || 'Выбер
 const state = (t) => { $('state').textContent = t; head(); };
 const countersFor = (l) => ({ load: async () => (await get(`counters:${l.macPub}`)) || {}, save: (c) => put(`counters:${l.macPub}`, c) });
 const boxFor = (l) => openBox({ role: 'phone', priv: l.priv, peerPub: l.macPub, channel: l.channel, counters: countersFor(l) });
-const send = (body) => (outQ = outQ.then(async () => { if (ws?.readyState === 1) ws.send(await box.seal(body)); }).catch((e) => say(e.message)));
+const send = (body, bytes) => (outQ = outQ.then(async () => { if (ws?.readyState === 1) ws.send(await box.seal(body, bytes)); }).catch((e) => say(e.message)));
 
 // «Связать заново» прячем, пока мак отвечает: место нужнее переписке
 let answered = false;
@@ -41,7 +42,7 @@ function connect(target = link) {
   me.onmessage = (e) => { inQ = inQ.then(() => onFrame(e.data)).catch(() => {}); };
   me.onclose = () => {
     if (ws !== me) return;
-    macOn = answered = false; needAgain(); state('Нет связи');
+    macOn = answered = false; needAgain(); state('Нет связи'); files.offline();
     if (link && !document.hidden) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
   };
 }
@@ -50,7 +51,7 @@ async function onFrame(raw) {
   if (f.relay) {
     macOn = f.relay === 'mac-on'; if (!macOn) answered = false; needAgain(); state(macOn ? 'Мак на связи' : 'Мак не на связи');
     if (macOn && pairing) return ws.send(JSON.stringify({ pair: pairing.hello }));
-    if (macOn && link) { send({ t: 'list' }); if (term) look(true); }
+    if (macOn && link) { send({ t: 'list' }); if (term) look(true); files.online(); } else files.offline();
     return;
   }
   let m; try { m = await box.open(f); } catch { return; }
@@ -67,6 +68,8 @@ async function onFrame(raw) {
   if (m.t === 'closed' && m.term === term) { drafts[term] = $('text').value; term = null; $('text').value = ''; head(); note('Терминал закрыт на маке. Другой можно выбрать в меню.'); }
   if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, `Запустить в «${titles[m.term] || m.term}» эту команду?`, m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
+  if (m.t === 'file_at' || m.t === 'file_ok') return files.onMac(m);
+  if (m.t === 'error' && files.onError(m)) return;
   if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; if (opening && ['busy', 'open_failed', 'bad_open'].includes(m.why)) opening = null; }
 }
 // Чат: переписка из файла, листается без мака
@@ -199,6 +202,39 @@ function post(text, fromField) {
   send({ t: 'send', term, id, text });
   setTimeout(() => { if (sent.has(id) && asking?.id !== id) { say('Мак не ответил. Проверь экран, прежде чем повторять'); sent.delete(id); if (pending === id) pending = null; } }, 10000);
 }
+// Фото и видео: уходят на мак по очереди, готовые пути дописываем в сообщение того терминала, куда отправляли
+const mb = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} КБ` : n < 1e9 ? `${Math.round(n / 1e6)} МБ` : `${(n / 1e9).toFixed(1).replace('.', ',')} ГБ`);
+let awake = null, waking = false, fileNote = 0;
+async function keepAwake(on) { // иначе айфон погасит экран и остановит передачу
+  if (on && waking) return;
+  try {
+    if (!on) { const a = awake; awake = null; return await a?.release(); }
+    if (document.hidden || (awake && !awake.released)) return;
+    waking = true; awake = await navigator.wakeLock?.request('screen');
+  } catch { /* не умеет — передача всё равно идёт */ } finally { if (on) waking = false; }
+  if (on && !files.busy()) keepAwake(false);
+}
+const files = makeSender({
+  send, why: (w) => WHY[w] || `Мак отказал: ${w}`,
+  show(s) {
+    clearTimeout(fileNote); $('files').hidden = false; $('fileBar').hidden = $('fileStop').hidden = false; $('fileBar').value = s.size ? s.done / s.size : 0; keepAwake(true);
+    $('fileText').textContent = `${s.total > 1 ? `${s.n} из ${s.total} · ` : ''}${s.name} · ${s.wait ? 'жду связи, продолжу с этого места' : `${mb(s.done)} из ${mb(s.size)}`}. Не сворачивай пульт`;
+  },
+  end({ ok, bad, stopped }) {
+    keepAwake(false); $('fileBar').hidden = $('fileStop').hidden = true;
+    for (const id of new Set(ok.map((f) => f.term))) {
+      const add = ok.filter((f) => f.term === id).map((f) => f.path).join('\n'), old = id === term ? $('text').value : drafts[id] || '';
+      const text = `${old.trim() ? `${old.trimEnd()}\n` : ''}Файлы с телефона:\n${add}\n`; // не с «/»: Claude принял бы путь за команду
+      if (id === term) $('text').value = text; else drafts[id] = text;
+    }
+    const where = ok[0] && ok[0].term !== term ? `, пути ждут в «${titles[ok[0].term] || ok[0].term}»` : ', пути уже в сообщении: допиши, что сделать, и нажми «Отправить»';
+    $('fileText').textContent = [ok.length ? `На маке: ${ok.length}${where}` : '', ...bad.map((b) => `${b.name}: ${b.why}`), stopped ? 'Отправка отменена' : ''].filter(Boolean).join('. ');
+    if (!bad.length) fileNote = setTimeout(() => { $('files').hidden = true; }, 15000);
+  },
+});
+$('attach').onclick = () => { if (!macOn) return say('Мак не на связи'); if (!term) return say('Сначала выбери терминал'); say(''); $('pickFiles').value = ''; $('pickFiles').click(); };
+$('pickFiles').onchange = () => { if (term) files.add([...$('pickFiles').files], term); };
+$('fileStop').onclick = () => files.stop();
 const SIZES = [12, 14, 16, 18, 20, 23, 26, 30];
 let size = SIZES.includes(+localStorage.size) ? +localStorage.size : 18;
 function setSize(step) {
@@ -310,14 +346,14 @@ async function checkUpdate() {
   } catch { /* нет сети — проверим в следующий раз */ }
 }
 $('update').onclick = async () => {
-  await Promise.allSettled(['./', 'protocol.js', 'md.js'].map((u) => fetch(u, { cache: 'reload' })));
+  await Promise.allSettled(['./', 'protocol.js', 'md.js', 'files.js'].map((u) => fetch(u, { cache: 'reload' })));
   location.replace(location.pathname);
 };
 checkUpdate();
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { camOff(); if (!pairing) ws?.close(); return; } // свёрнут — мак должен знать, что его не видят
-  checkUpdate();
+  checkUpdate(); if (files.busy()) keepAwake(true);
   if (link && !pairing && ws?.readyState !== 1) connect();
 });
 $('install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);

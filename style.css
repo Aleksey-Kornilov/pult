@@ -38,3 +38,5 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .act{color:var(--mut);font-size:14px}.act summary{min-height:32px;display:flex;align-items:center}.act div{padding:2px 0 2px 12px}.sep{color:var(--mut);font-size:14px;text-align:center}.out{font-size:.8em;background:var(--card);border-radius:8px;padding:8px}
 #down{align-self:center}#busy{color:var(--mut);font-size:14px}
 body.pickOne [data-say]{display:none}body.pickOne #quick button{flex:1;font-size:20px;min-height:52px}body.pickOne #quick [data-key=enter]{background:var(--acc);color:#fff;font-size:17px}
+form{gap:6px}#attach{padding:0 11px}#files{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;background:var(--card);border-radius:8px;padding:8px 8px 8px 12px;font-size:14px}
+#fileText{min-width:0;overflow-wrap:anywhere}#fileStop{background:var(--bg)}#fileBar{grid-column:1/-1;width:100%;height:8px;accent-color:var(--acc)}

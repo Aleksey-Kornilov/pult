@@ -4,7 +4,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' wss://pult.kor-nil.ru; worker-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><title>Пульт</title>
 <meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Пульт">
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=7"></head>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=8"></head>
 <body>
 <main id="pair" hidden>
   <button id="back" hidden>Назад</button>
@@ -26,7 +26,8 @@
   <p id="busy" role="status" hidden>Claude работает…</p>
   <p id="msg" role="alert"></p>
   <div class="row" id="quick"><button data-say="делай">Делай</button><button data-key="esc">Стоп</button><button class="scr" data-key="enter">Выбрать</button><button class="scr" data-key="up" aria-label="Вверх">↑</button><button class="scr" data-key="down" aria-label="Вниз">↓</button></div>
-  <form id="form"><textarea id="text" rows="2" aria-label="Сообщение" placeholder="Сообщение или !команда"></textarea><button class="main">Отправить</button></form>
+  <div id="files" role="status" hidden><p id="fileText"></p><button id="fileStop" type="button">Отменить</button><progress id="fileBar" max="1" value="0" aria-label="Отправка файлов"></progress></div>
+  <form id="form"><button id="attach" type="button" aria-label="Отправить фото или видео"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.7"/></svg></button><input id="pickFiles" type="file" accept="image/*,video/*" multiple hidden><textarea id="text" rows="2" aria-label="Сообщение" placeholder="Сообщение или !команда"></textarea><button class="main">Отправить</button></form>
 </main>
 <dialog id="ask" aria-labelledby="askTitle"><p id="askTitle"></p><pre id="askText"></pre>
     <div class="row"><button id="askNo">Отмена</button><button id="askAlt" hidden></button><button id="askYes" class="main">Запустить</button></div></dialog>
@@ -37,4 +38,4 @@
   <p id="pushMsg" role="status"></p><button id="pushOn" hidden>Включить уведомления</button>
   <p id="state">Подключаюсь…</p><button id="again">Связать заново</button>
 </dialog>
-<script type="module" src="app.js?v=7"></script></body></html>
+<script type="module" src="app.js?v=8"></script></body></html>

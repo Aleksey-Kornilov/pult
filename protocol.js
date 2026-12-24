@@ -7,7 +7,8 @@ const EC = { name: 'ECDH', namedCurve: 'P-256' };
 export const MAX_SKEW_MS = 120_000;
 
 export function b64(buf) {
-  let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  const u = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
   return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 export function unb64(s) {
@@ -42,28 +43,33 @@ export async function openBox({ role, priv, peerPub, channel, counters, now = Da
   const outKey = await key(outDir, 'encrypt'), inKey = await key(inDir, 'decrypt');
   const c = { out: 0, in: 0, ...(await counters.load()) };
   return {
-    async seal(body) {
+    // bytes — кусок файла: идёт после JSON через нулевой байт (в JSON его не бывает), без лишнего base64
+    async seal(body, bytes) {
       const n = c.out = Math.max(c.out + 1, now());
       await counters.save({ ...c });
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(outDir) },
-        outKey, enc.encode(JSON.stringify({ n, ts: now(), body })));
+      let plain = enc.encode(JSON.stringify({ n, ts: now(), body }));
+      if (bytes) { const all = new Uint8Array(plain.length + 1 + bytes.length); all.set(plain); all.set(bytes, plain.length + 1); plain = all; }
+      const ct = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(outDir) }, outKey, plain);
       return JSON.stringify({ v: 1, iv: b64(iv), ct: b64(ct) });
     },
     // Бросает Error с кодом: bad_envelope | stale | replay
     async open(frame) {
-      let m;
+      let m, bytes;
       try {
         const f = typeof frame === 'string' ? JSON.parse(frame) : frame;
-        m = JSON.parse(dec.decode(await subtle.decrypt(
-          { name: 'AES-GCM', iv: unb64(f.iv), additionalData: enc.encode(inDir) }, inKey, unb64(f.ct))));
+        const plain = new Uint8Array(await subtle.decrypt(
+          { name: 'AES-GCM', iv: unb64(f.iv), additionalData: enc.encode(inDir) }, inKey, unb64(f.ct)));
+        const cut = plain.indexOf(0);
+        if (cut >= 0) bytes = plain.subarray(cut + 1);
+        m = JSON.parse(dec.decode(cut < 0 ? plain : plain.subarray(0, cut)));
       } catch { throw new Error('bad_envelope'); }
       if (!Number.isSafeInteger(m.n) || !Number.isFinite(m.ts)) throw new Error('bad_envelope');
       if (Math.abs(now() - m.ts) > MAX_SKEW_MS) throw new Error('stale');
       if (m.n <= c.in) throw new Error('replay');
       c.in = m.n;
       await counters.save({ ...c });
-      return m.body;
+      return bytes ? { ...m.body, bytes } : m.body;
     },
   };
 }
