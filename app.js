@@ -1,8 +1,8 @@
 import { markdown, copyBtn } from './md.js';
-import { makeSender } from './files.js';
+import { makeSender, makeGetter } from './files.js';
 import { newKeys, pubOut, pairMac, openBox, randomId, readCode } from './protocol.js';
 const $ = (id) => document.getElementById(id);
-const WHY = { no_space: 'На маке не хватает места', bad_file: 'Мак принимает только фото и видео', too_big: 'Файл больше 20 ГБ, такой не передать', disk: 'Мак не смог записать файл', unknown_command: 'Мак ещё не умеет принимать файлы: обнови программу на маке', busy: 'Эта переписка открыта на маке в другом окне', open_failed: 'Мак не смог открыть терминал', bad_open: 'Мак не умеет открывать терминалы: обнови программу', unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
+const WHY = { gone: 'файла на маке уже нет или он изменился, попроси прислать заново', no_space: 'На маке не хватает места', bad_file: 'Мак принимает только фото и видео', too_big: 'Файл больше 20 ГБ, такой не передать', disk: 'Мак не смог записать файл', unknown_command: 'Мак ещё не умеет принимать файлы: обнови программу на маке', busy: 'Эта переписка открыта на маке в другом окне', open_failed: 'Мак не смог открыть терминал', bad_open: 'Мак не умеет открывать терминалы: обнови программу', unknown_terminal: 'Мак не знает такой терминал', terminal_closed: 'Терминал закрыт', confirm_expired: 'Подтверждение устарело, отправь ещё раз', bad_text: 'Пустой или слишком длинный текст' };
 
 const db = await new Promise((ok, fail) => {
   const r = indexedDB.open('pult', 1);
@@ -42,7 +42,7 @@ function connect(target = link) {
   me.onmessage = (e) => { inQ = inQ.then(() => onFrame(e.data)).catch(() => {}); };
   me.onclose = () => {
     if (ws !== me) return;
-    macOn = answered = false; needAgain(); state('Нет связи'); files.offline();
+    macOn = answered = false; needAgain(); state('Нет связи'); files.offline(); gets.offline();
     if (link && !document.hidden) setTimeout(() => ws === me && connect(), retry = Math.min(retry * 2, 15000));
   };
 }
@@ -51,7 +51,7 @@ async function onFrame(raw) {
   if (f.relay) {
     macOn = f.relay === 'mac-on'; if (!macOn) answered = false; needAgain(); state(macOn ? 'Мак на связи' : 'Мак не на связи');
     if (macOn && pairing) return ws.send(JSON.stringify({ pair: pairing.hello }));
-    if (macOn && link) { send({ t: 'list' }); if (term) look(true); files.online(); } else files.offline();
+    if (macOn && link) { send({ t: 'list' }); if (term) look(true); files.online(); gets.online(); } else { files.offline(); gets.offline(); }
     return;
   }
   let m; try { m = await box.open(f); } catch { return; }
@@ -69,7 +69,9 @@ async function onFrame(raw) {
   if (m.t === 'need_confirm' && sent.has(m.id)) ask({ id: m.id }, `Запустить в «${titles[m.term] || m.term}» эту команду?`, m.text, 'Запустить');
   if (m.t === 'ok') done(m.id);
   if (m.t === 'file_at' || m.t === 'file_ok') return files.onMac(m);
-  if (m.t === 'error' && files.onError(m)) return;
+  if (m.t === 'gifts') return drawGifts(m.items);
+  if (m.t === 'bit') return gets.onMac(m);
+  if (m.t === 'error' && (files.onError(m) || gets.onError(m))) return;
   if (m.t === 'error') { say(WHY[m.why] || `Мак отказал: ${m.why}`); sent.delete(m.id); if (pending === m.id) pending = null; if (opening && ['busy', 'open_failed', 'bad_open'].includes(m.why)) opening = null; }
 }
 // Чат: переписка из файла, листается без мака
@@ -212,7 +214,7 @@ async function keepAwake(on) { // иначе айфон погасит экра�
     if (document.hidden || (awake && !awake.released)) return;
     waking = true; awake = await navigator.wakeLock?.request('screen');
   } catch { /* не умеет — передача всё равно идёт */ } finally { if (on) waking = false; }
-  if (on && !files.busy()) keepAwake(false);
+  if (on && !files.busy() && !gets.busy()) keepAwake(false);
 }
 const files = makeSender({
   send, why: (w) => WHY[w] || `Мак отказал: ${w}`,
@@ -232,9 +234,65 @@ const files = makeSender({
     if (!bad.length) fileNote = setTimeout(() => { $('files').hidden = true; }, 15000);
   },
 });
-$('attach').onclick = () => { if (!macOn) return say('Мак не на связи'); if (!term) return say('Сначала выбери терминал'); say(''); $('pickFiles').value = ''; $('pickFiles').click(); };
+$('attach').onclick = () => { if (!macOn) return say('Мак не на связи'); if (!term) return say('Сначала выбери терминал'); if (gets.busy()) return say('Дождись, пока скачается файл с мака'); say(''); $('pickFiles').value = ''; $('pickFiles').click(); };
 $('pickFiles').onchange = () => { if (term) files.add([...$('pickFiles').files], term); };
 $('fileStop').onclick = () => files.stop();
+// Файлы с мака: строка с кнопкой, потом просмотр. Храним один, последний: память айфона не бесконечна
+let gifts = [], have = null, giftBad = {}, viewUrl = null;
+const giftText = (g) => {
+  const from = titles[g.term] ? ` · ${titles[g.term]}` : '';
+  return giftBad[g.id] ? `${g.name}: ${giftBad[g.id]}` : `${g.name} · ${mb(g.size)}${from}`;
+};
+const gets = makeGetter({
+  send, why: (w) => WHY[w] || `Мак отказал: ${w}`,
+  show(s) {
+    keepAwake(true); const row = document.getElementById(`gift-${s.id}`); if (!row?.querySelector('progress')) return;
+    row.querySelector('progress').value = s.done / s.size;
+    row.querySelector('p').textContent = `${gifts.find((g) => g.id === s.id)?.name || 'Файл'} · ${s.wait ? 'жду связи, продолжу с этого места' : `${mb(s.done)} из ${mb(s.size)}`}`;
+  },
+  done(g, blob) { keepAwake(false); have = { id: g.id, name: g.name, type: g.type, blob }; drawGifts(gifts); if (!document.querySelector('dialog[open]') && document.activeElement !== $('text')) view(); },
+  fail(g, why) { keepAwake(false); giftBad[g.id] = why; drawGifts(gifts); },
+});
+function drawGifts(items) {
+  gifts = items; if (gets.busy() && !items.some((g) => g.id === gets.id())) { gets.stop(); keepAwake(false); }
+  if (have && !items.some((g) => g.id === have.id) && !$('viewer').open) have = null;
+  $('gifts').hidden = !items.length;
+  $('gifts').replaceChildren(...items.toReversed().map((g) => {
+    const row = document.createElement('div'), p = document.createElement('p'), go = document.createElement('button'), x = document.createElement('button'), now = gets.id() === g.id;
+    row.id = `gift-${g.id}`; row.className = 'gift'; p.textContent = giftText(g);
+    go.textContent = now ? 'Отменить' : have?.id === g.id ? 'Открыть' : giftBad[g.id] ? 'Повторить' : 'Посмотреть'; if (!now) go.className = 'main';
+    go.onclick = () => {
+      if (gets.id() === g.id) { gets.stop(); keepAwake(false); return drawGifts(gifts); }
+      if (have?.id === g.id) return view();
+      if (!macOn) return say('Мак не на связи');
+      if (gets.busy() || files.busy()) return say('Дождись, пока закончится передача другого файла');
+      say(''); $('text').blur(); delete giftBad[g.id]; have = null; gets.get(g); drawGifts(gifts);
+    };
+    x.textContent = '✕'; x.setAttribute('aria-label', `Убрать «${g.name}» из списка`);
+    x.onclick = () => { if (!macOn) return say('Мак не на связи'); send({ t: 'gift_drop', id: g.id }); drawGifts(gifts.filter((y) => y.id !== g.id)); };
+    row.append(p, go, x);
+    if (now) { const bar = document.createElement('progress'); bar.max = 1; bar.value = 0; bar.setAttribute('aria-label', 'Скачивание файла'); row.append(bar); }
+    return row;
+  }));
+  if (gets.busy()) gets.redraw();
+}
+function view() {
+  if (!have) return;
+  viewUrl = URL.createObjectURL(have.blob); $('viewName').textContent = have.name; $('viewMsg').textContent = '';
+  const kind = have.type.split('/')[0], el = document.createElement(kind === 'video' ? 'video' : kind === 'image' ? 'img' : 'p');
+  if (kind === 'video') { el.controls = el.playsInline = true; el.preload = 'auto'; el.setAttribute('aria-label', have.name); } else if (kind === 'image') el.alt = have.name;
+  else el.textContent = 'Файл скачан. Нажми кнопку ниже, чтобы открыть его в другой программе.';
+  if (el.tagName !== 'P') { el.onerror = () => { $('viewMsg').textContent = 'Айфон не смог показать этот файл. Попробуй сохранить его.'; }; el.src = viewUrl; }
+  $('viewBox').replaceChildren(el); $('viewer').showModal();
+}
+$('viewer').onclose = () => { $('viewBox').querySelector('video')?.pause(); $('viewBox').replaceChildren(); URL.revokeObjectURL(viewUrl); viewUrl = null; };
+$('viewX').onclick = () => $('viewer').close();
+$('viewSave').onclick = async () => {
+  if (!have) return;
+  const f = new File([have.blob], have.name, { type: have.type });
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') $('viewMsg').textContent = `Не получилось: ${e.message}`; } return; }
+  const a = document.createElement('a'); a.href = viewUrl; a.download = have.name; a.click();
+};
 const SIZES = [12, 14, 16, 18, 20, 23, 26, 30];
 let size = SIZES.includes(+localStorage.size) ? +localStorage.size : 18;
 function setSize(step) {
@@ -353,7 +411,7 @@ checkUpdate();
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { camOff(); if (!pairing) ws?.close(); return; } // свёрнут — мак должен знать, что его не видят
-  checkUpdate(); if (files.busy()) keepAwake(true);
+  checkUpdate(); if (files.busy() || gets.busy()) keepAwake(true);
   if (link && !pairing && ws?.readyState !== 1) connect();
 });
 $('install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);

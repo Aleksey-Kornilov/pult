@@ -69,3 +69,32 @@ export function makeSender({ send, show, end, why, part = PART, gap = GAP_MS, qu
     },
   };
 }
+
+// Обратный путь: файл с мака. Просим куски по порядку, после обрыва продолжаем с того места, где остановились.
+export function makeGetter({ send, show, done, fail, why, part = PART, ahead = 6, quiet = 20_000 }) {
+  let cur = null, online = true, epoch = 0, dog = null;
+  const draw = () => show({ id: cur.id, done: cur.got, size: cur.size, wait: !online });
+  function pump() {
+    while (cur.asked < cur.size && cur.asked - cur.got < ahead * part) { send({ t: 'get', id: cur.id, e: cur.e, at: cur.asked, n: part }); cur.asked += part; }
+  }
+  function ask() {
+    clearTimeout(dog); if (!cur || !online) return;
+    cur.e = ++epoch; cur.asked = cur.got; dog = setTimeout(ask, quiet); draw(); pump();
+  }
+  const over = () => { const me = cur; cur = null; clearTimeout(dog); return me; };
+  return {
+    busy: () => !!cur, id: () => cur?.id, redraw: () => cur && draw(),
+    get(item) { if (cur) return; cur = { ...item, got: 0, asked: 0, parts: [] }; draw(); ask(); },
+    online() { online = true; ask(); },
+    offline() { if (!online) return; online = false; clearTimeout(dog); if (cur) draw(); },
+    onMac(m) {
+      if (!cur || m.id !== cur.id || m.e !== cur.e || m.at !== cur.got || !m.bytes?.length) return;
+      cur.parts.push(new Blob([m.bytes])); cur.got += m.bytes.length; // кусок уходит из памяти страницы в хранилище браузера
+      clearTimeout(dog); dog = setTimeout(ask, quiet); draw();
+      if (cur.got >= cur.size) { const me = over(); return done(me, new Blob(me.parts, { type: me.type })); }
+      pump();
+    },
+    onError(m) { if (!cur || m.id !== cur.id) return false; fail(over(), why(m.why)); return true; },
+    stop() { if (cur) over(); },
+  };
+}
